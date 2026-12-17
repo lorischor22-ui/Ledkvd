@@ -20,7 +20,7 @@
   .btn-off { background: #444; color: #fff; }
   label { display: flex; justify-content: space-between; font-size: 14px; margin-top: 12px; color: #ccc; }
   input[type=range] { width: 100%; margin-top: 6px; accent-color: #f59e0b; height: 28px; }
-  #log { font-size: 12px; color: #aaa; text-align: center; margin-top: 8px; word-break: break-word; }
+  #log { font-size: 12px; color: #4ade80; text-align: center; margin-top: 8px; word-break: break-word; }
 </style>
 </head>
 <body>
@@ -52,13 +52,13 @@
   <label><span>Pulses Per Side</span><span id="pulsesVal">3 flashes</span></label>
   <input type="range" id="pulsesSlider" min="1" max="6" value="3" oninput="document.getElementById('pulsesVal').innerText = this.value + ' flashes'">
 
-  <label><span>Flash Speed (Delay)</span><span id="speedVal">65 ms</span></label>
-  <input type="range" id="speedSlider" min="35" max="200" step="5" value="65" oninput="document.getElementById('speedVal').innerText = this.value + ' ms'">
+  <label><span>Flash Speed (Delay)</span><span id="speedVal">80 ms</span></label>
+  <input type="range" id="speedSlider" min="35" max="200" step="5" value="80" oninput="document.getElementById('speedVal').innerText = this.value + ' ms'">
 
   <button id="strobeBtn" class="btn-strobe" onclick="toggleStrobe()">START ALTERNATING STROBE</button>
   <div class="row">
-    <button class="btn-solid" onclick="setSolid(true)">Solid ON</button>
-    <button class="btn-off" onclick="setSolid(false)">Min Dim (Off)</button>
+    <button class="btn-solid" onclick="setSolid(true)">Solid ON (100%)</button>
+    <button class="btn-off" onclick="setSolid(false)">Power OFF / Min</button>
   </div>
 </div>
 
@@ -107,14 +107,29 @@ function buildDimCommands(brightnessPct, warmRatioPct) {
   return [v1, v2];
 }
 
+function toHex(arr) {
+  return Array.from(arr).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join('');
+}
+
+async function writeOne(char, pkt) {
+  if (!char) return;
+  try {
+    await char.writeValue(pkt);
+    document.getElementById('log').innerText = 'Sent (WR): ' + toHex(pkt);
+  } catch (e1) {
+    try {
+      await char.writeValueWithoutResponse(pkt);
+      document.getElementById('log').innerText = 'Sent (NR): ' + toHex(pkt);
+    } catch (e2) {
+      document.getElementById('log').innerText = 'Write Err: ' + (e2 && e2.message ? e2.message : String(e2));
+    }
+  }
+}
+
 async function sendPackets(char, packets) {
   if (!char) return;
   for (const pkt of packets) {
-    try {
-      await char.writeValueWithoutResponse(pkt);
-    } catch (e) {
-      try { await char.writeValue(pkt); } catch (_) {}
-    }
+    await writeOne(char, pkt);
   }
 }
 
@@ -122,24 +137,19 @@ async function connectBulb(side) {
   try {
     document.getElementById('log').innerText = 'Opening Bluetooth picker...';
     const device = await navigator.bluetooth.requestDevice({
-            filters: [{ namePrefix: 'KLight' }],
+      filters: [{ namePrefix: 'KLight' }],
       optionalServices: [SERVICE_UUID]
-
     });
     document.getElementById('log').innerText = 'Connecting to ' + (device.name || 'bulb') + '...';
     const server = await device.gatt.connect();
-    let service;
-    try {
-      service = await server.getPrimaryService(SERVICE_UUID);
-    } catch (_) {
-      service = await server.getPrimaryService(0xff01);
-    }
-    let char;
-    try {
-      char = await service.getCharacteristic(CHAR_UUID);
-    } catch (_) {
-      char = await service.getCharacteristic(0xff02);
-    }
+    const service = await server.getPrimaryService(SERVICE_UUID);
+    const char = await service.getCharacteristic(CHAR_UUID);
+
+    // Send Power ON / Unlock commands from MainActivity.java
+    const pwrV1Base = [0x61, 0x01, 0x01];
+    const pwrV1 = new Uint8Array([...pwrV1Base, calculateCRC8(pwrV1Base)]);
+    const pwrV2 = new Uint8Array([0x60, 0x61, 0x01, 0x01, 0xD5]);
+    await sendPackets(char, [pwrV1, pwrV2]);
 
     if (side === 'left') {
       leftChar = char;
@@ -150,7 +160,7 @@ async function connectBulb(side) {
       document.getElementById('rightBadge').innerText = 'Right: ' + (device.name || 'Connected');
       document.getElementById('rightBadge').classList.add('connected');
     }
-    document.getElementById('log').innerText = 'Connected: ' + (device.name || 'Bulb');
+    document.getElementById('log').innerText = 'Connected & Unlocked: ' + (device.name || 'Bulb');
   } catch (err) {
     document.getElementById('log').innerText = 'Status: ' + (err && err.message ? err.message : String(err));
   }
@@ -232,4 +242,4 @@ async function toggleStrobe() {
 }
 </script>
 </body>
-</html>
+</html>  
