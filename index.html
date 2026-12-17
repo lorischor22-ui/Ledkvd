@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>KVD Custom Strobe Controller</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #fff; margin: 0; padding: 20px; }
+  h1 { font-size: 22px; text-align: center; margin-bottom: 16px; }
+  .card { background: #1e1e1e; border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .badge { padding: 6px 12px; border-radius: 20px; font-size: 13px; font-weight: 600; background: #333; color: #aaa; }
+  .badge.connected { background: #144d28; color: #4ade80; }
+  button { width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 8px; }
+  .btn-connect { background: #2563eb; color: #fff; }
+  .btn-swap { background: #333; color: #fff; font-size: 14px; padding: 10px; }
+  .btn-strobe { background: #f59e0b; color: #000; font-size: 18px; padding: 18px; }
+  .btn-strobe.active { background: #ef4444; color: #fff; }
+  .btn-solid { background: #16a34a; color: #fff; }
+  .btn-off { background: #444; color: #fff; }
+  label { display: flex; justify-content: space-between; font-size: 14px; margin-top: 12px; color: #ccc; }
+  input[type=range] { width: 100%; margin-top: 6px; accent-color: #f59e0b; height: 28px; }
+  #log { font-size: 12px; color: #aaa; text-align: center; margin-top: 8px; word-break: break-word; }
+</style>
+</head>
+<body>
+
+<h1>KVD Alternating Strobe</h1>
+
+<div class="card">
+  <div class="row">
+    <span id="leftBadge" class="badge">Left: Disconnected</span>
+    <span id="rightBadge" class="badge">Right: Disconnected</span>
+  </div>
+  <div class="row" style="margin-top:10px;">
+    <button class="btn-connect" onclick="connectBulb('left')">Connect Left</button>
+    <button class="btn-connect" onclick="connectBulb('right')">Connect Right</button>
+  </div>
+  <button class="btn-swap" onclick="swapBulbs()">Swap Left &amp; Right</button>
+  <div id="log">Ready to connect</div>
+</div>
+
+<div class="card">
+  <label><span>Color Mix (White - Yellow)</span><span id="colorVal">100% White</span></label>
+  <input type="range" id="colorSlider" min="0" max="100" value="0" oninput="onSliderChange()">
+
+  <label><span>Brightness</span><span id="brightVal">100%</span></label>
+  <input type="range" id="brightSlider" min="1" max="100" value="100" oninput="onSliderChange()">
+</div>
+
+<div class="card">
+  <label><span>Pulses Per Side</span><span id="pulsesVal">3 flashes</span></label>
+  <input type="range" id="pulsesSlider" min="1" max="6" value="3" oninput="document.getElementById('pulsesVal').innerText = this.value + ' flashes'">
+
+  <label><span>Flash Speed (Delay)</span><span id="speedVal">65 ms</span></label>
+  <input type="range" id="speedSlider" min="35" max="200" step="5" value="65" oninput="document.getElementById('speedVal').innerText = this.value + ' ms'">
+
+  <button id="strobeBtn" class="btn-strobe" onclick="toggleStrobe()">START ALTERNATING STROBE</button>
+  <div class="row">
+    <button class="btn-solid" onclick="setSolid(true)">Solid ON</button>
+    <button class="btn-off" onclick="setSolid(false)">Min Dim (Off)</button>
+  </div>
+</div>
+
+<script>
+const SERVICE_UUID = '0000ff01-0000-1000-8000-00805f9b34fb';
+const CHAR_UUID = '0000ff02-0000-1000-8000-00805f9b34fb';
+
+let leftChar = null;
+let rightChar = null;
+let strobing = false;
+
+function calculateCRC8(bytes) {
+  let b = 0x99;
+  for (let i = 0; i < bytes.length; i++) {
+    b = (b ^ bytes[i]) & 0xFF;
+    for (let bit = 0; bit < 8; bit++) {
+      if ((b & 0x80) !== 0) {
+        b = ((b << 1) ^ 0xC9) & 0xFF;
+      } else {
+        b = (b << 1) & 0xFF;
+      }
+    }
+  }
+  return b;
+}
+
+function percentToDutyCycle(pct) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  return Math.max(1, Math.min(254, Math.round(1 + (clamped / 100) * 253)));
+}
+
+function buildDimCommands(brightnessPct, warmRatioPct) {
+  const scale = brightnessPct / 100.0;
+  const wPct = warmRatioPct * scale;
+  const cPct = (100 - warmRatioPct) * scale;
+
+  const wDuty = brightnessPct <= 1 ? 1 : percentToDutyCycle(wPct);
+  const cDuty = brightnessPct <= 1 ? 1 : percentToDutyCycle(cPct);
+
+  const v1Base = [0x31, 0x02, wDuty, cDuty];
+  const v1 = new Uint8Array([...v1Base, calculateCRC8(v1Base)]);
+
+  const v2Base = [0x60, 0x31, 0x02, wDuty, cDuty];
+  const v2 = new Uint8Array([...v2Base, calculateCRC8(v2Base)]);
+
+  return [v1, v2];
+}
+
+async function sendPackets(char, packets) {
+  if (!char) return;
+  for (const pkt of packets) {
+    try {
+      await char.writeValueWithoutResponse(pkt);
+    } catch (e) {
+      try { await char.writeValue(pkt); } catch (_) {}
+    }
+  }
+}
+
+async function connectBulb(side) {
+  try {
+    document.getElementById('log').innerText = 'Opening Bluetooth picker...';
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [SERVICE_UUID, 0xff01]
+    });
+    document.getElementById('log').innerText = 'Connecting to ' + (device.name || 'bulb') + '...';
+    const server = await device.gatt.connect();
+    let service;
+    try {
+      service = await server.getPrimaryService(SERVICE_UUID);
+    } catch (_) {
+      service = await server.getPrimaryService(0xff01);
+    }
+    let char;
+    try {
+      char = await service.getCharacteristic(CHAR_UUID);
+    } catch (_) {
+      char = await service.getCharacteristic(0xff02);
+    }
+
+    if (side === 'left') {
+      leftChar = char;
+      document.getElementById('leftBadge').innerText = 'Left: ' + (device.name || 'Connected');
+      document.getElementById('leftBadge').classList.add('connected');
+    } else {
+      rightChar = char;
+      document.getElementById('rightBadge').innerText = 'Right: ' + (device.name || 'Connected');
+      document.getElementById('rightBadge').classList.add('connected');
+    }
+    document.getElementById('log').innerText = 'Connected: ' + (device.name || 'Bulb');
+  } catch (err) {
+    document.getElementById('log').innerText = 'Status: ' + (err && err.message ? err.message : String(err));
+  }
+}
+
+function swapBulbs() {
+  [leftChar, rightChar] = [rightChar, leftChar];
+  const lBadge = document.getElementById('leftBadge');
+  const rBadge = document.getElementById('rightBadge');
+  const tmpText = lBadge.innerText.replace('Left:', 'Right:');
+  lBadge.innerText = rBadge.innerText.replace('Right:', 'Left:');
+  rBadge.innerText = tmpText;
+  const lConn = lBadge.classList.contains('connected');
+  lBadge.classList.toggle('connected', rBadge.classList.contains('connected'));
+  rBadge.classList.toggle('connected', lConn);
+}
+
+function onSliderChange() {
+  const warm = parseInt(document.getElementById('colorSlider').value);
+  const bright = parseInt(document.getElementById('brightSlider').value);
+  document.getElementById('colorVal').innerText = (100 - warm) + '% White / ' + warm + '% Yellow';
+  document.getElementById('brightVal').innerText = bright + '%';
+  if (!strobing) setSolid(true);
+}
+
+async function setSolid(on) {
+  strobing = false;
+  updateStrobeBtn();
+  const warm = parseInt(document.getElementById('colorSlider').value);
+  const bright = on ? parseInt(document.getElementById('brightSlider').value) : 1;
+  const cmds = buildDimCommands(bright, warm);
+  await sendPackets(leftChar, cmds);
+  await sendPackets(rightChar, cmds);
+}
+
+function updateStrobeBtn() {
+  const btn = document.getElementById('strobeBtn');
+  btn.innerText = strobing ? 'STOP STROBE' : 'START ALTERNATING STROBE';
+  btn.classList.toggle('active', strobing);
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function toggleStrobe() {
+  if (strobing) {
+    strobing = false;
+    updateStrobeBtn();
+    await setSolid(true);
+    return;
+  }
+  strobing = true;
+  updateStrobeBtn();
+
+  while (strobing) {
+    const warm = parseInt(document.getElementById('colorSlider').value);
+    const bright = parseInt(document.getElementById('brightSlider').value);
+    const pulses = parseInt(document.getElementById('pulsesSlider').value);
+    const delay = parseInt(document.getElementById('speedSlider').value);
+
+    const onCmds = buildDimCommands(bright, warm);
+    const offCmds = buildDimCommands(1, warm);
+
+    await sendPackets(rightChar, offCmds);
+    for (let i = 0; i < pulses && strobing; i++) {
+      await sendPackets(leftChar, onCmds);
+      await sleep(delay);
+      await sendPackets(leftChar, offCmds);
+      await sleep(delay);
+    }
+
+    await sendPackets(leftChar, offCmds);
+    for (let i = 0; i < pulses && strobing; i++) {
+      await sendPackets(rightChar, onCmds);
+      await sleep(delay);
+      await sendPackets(rightChar, offCmds);
+      await sleep(delay);
+    }
+  }
+}
+</script>
+</body>
+</html>
