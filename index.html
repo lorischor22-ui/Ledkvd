@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>KVD Instant Strobe Controller</title>
+<title>KVD Instant Strobe v6</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #fff; margin: 0; padding: 16px; }
   h1 { font-size: 20px; text-align: center; margin: 0 0 12px 0; }
@@ -24,9 +24,7 @@
 </style>
 </head>
 <body>
-
-<h1>KVD Instant Strobe v3</h1>
-
+<h1>KVD Instant Strobe v6</h1>
 <div class="card">
   <div class="row">
     <span id="leftBadge" class="badge">Left: Disconnected</span>
@@ -42,57 +40,42 @@
   </div>
   <div id="log">Ready to connect</div>
 </div>
-
 <div class="card">
   <label><span>Color (White - Yellow)</span><span id="colorVal">100% White / 0% Yellow</span></label>
   <input type="range" id="colorSlider" min="0" max="100" value="0" oninput="queueSliderUpdate()">
-
   <label><span>Brightness</span><span id="brightVal">100%</span></label>
   <input type="range" id="brightSlider" min="0" max="100" value="100" oninput="queueSliderUpdate()">
 </div>
-
 <div class="card">
   <label><span>Pulses Per Side</span><span id="pulsesVal">3 flashes</span></label>
   <input type="range" id="pulsesSlider" min="1" max="6" value="3" oninput="document.getElementById('pulsesVal').innerText = this.value + ' flashes'">
-
   <label><span>Flash Speed (2 - 40 ms)</span><span id="speedVal">10 ms</span></label>
   <input type="range" id="speedSlider" min="2" max="40" step="1" value="10" oninput="document.getElementById('speedVal').innerText = this.value + ' ms'">
-
   <button id="strobeBtn" class="btn-strobe" onclick="toggleStrobe()">START ALTERNATING STROBE</button>
   <div class="row">
     <button class="btn-solid" onclick="setSolid(true)">Solid ON (100%)</button>
     <button class="btn-off" onclick="setSolid(false)">OFF (0%)</button>
   </div>
 </div>
-
 <script>
 const SERVICE_UUID = '0000ff01-0000-1000-8000-00805f9b34fb';
 const CHAR_UUID = '0000ff02-0000-1000-8000-00805f9b34fb';
-
-let leftChar = null;
-let rightChar = null;
-let strobing = false;
-let invertChannels = false;
-let pendingTimer = null;
-let writingNow = false;
-
+let leftChar = null, rightChar = null, strobing = false, invertChannels = false, pendingTimer = null, writingNow = false;
 function calculateCRC8(bytes) {
   let b = 0x99;
-  for (let i = 0; i < bytes.length; i++) {
-    b = (b ^ bytes[i]) & 0xFF;
-    for (let bit = 0; bit < 8; bit++) {
+  bytes.forEach(byte => {
+    b = (b ^ byte) & 0xFF;
+    [0,1,2,3,4,5,6,7].forEach(() => {
       b = ((b & 0x80) !== 0) ? (((b << 1) ^ 0xC9) & 0xFF) : ((b << 1) & 0xFF);
-    }
-  }
+    });
+  });
   return b;
 }
-
 function pctToDuty(pct) {
   if (pct <= 0) return 1;
   if (pct >= 100) return 254;
   return Math.max(1, Math.min(254, Math.round(1 + (pct / 100) * 253)));
 }
-
 function buildPacket(brightPct, warmPct) {
   if (brightPct <= 0) {
     const off = [0x31, 0x02, 1, 1];
@@ -101,14 +84,11 @@ function buildPacket(brightPct, warmPct) {
   const scale = brightPct / 100.0;
   const coolLevel = warmPct <= 50 ? 100 : (100 - warmPct) * 2;
   const warmLevel = warmPct >= 50 ? 100 : warmPct * 2;
-
   const cDuty = pctToDuty(coolLevel * scale);
   const wDuty = pctToDuty(warmLevel * scale);
-
   const base = invertChannels ? [0x31, 0x02, wDuty, cDuty] : [0x31, 0x02, cDuty, wDuty];
   return new Uint8Array([...base, calculateCRC8(base)]);
 }
-
 function firePacket(char, pkt) {
   if (!char) return Promise.resolve();
   if (typeof char.writeValueWithoutResponse === 'function') {
@@ -116,7 +96,6 @@ function firePacket(char, pkt) {
   }
   return char.writeValue(pkt).catch(() => {});
 }
-
 async function connectBulb(side) {
   try {
     document.getElementById('log').innerText = 'Select bulb...';
@@ -128,10 +107,8 @@ async function connectBulb(side) {
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(SERVICE_UUID);
     const char = await service.getCharacteristic(CHAR_UUID);
-
     const pwrBase = [0x61, 0x01, 0x01];
     await firePacket(char, new Uint8Array([...pwrBase, calculateCRC8(pwrBase)]));
-
     if (side === 'left') {
       leftChar = char;
       document.getElementById('leftBadge').innerText = 'Left: ' + (device.name || 'Connected');
@@ -146,11 +123,9 @@ async function connectBulb(side) {
     document.getElementById('log').innerText = 'Status: ' + (err && err.message ? err.message : String(err));
   }
 }
-
 function swapBulbs() {
   [leftChar, rightChar] = [rightChar, leftChar];
-  const lBadge = document.getElementById('leftBadge');
-  const rBadge = document.getElementById('rightBadge');
+  const lBadge = document.getElementById('leftBadge'), rBadge = document.getElementById('rightBadge');
   const tmpText = lBadge.innerText.replace('Left:', 'Right:');
   lBadge.innerText = rBadge.innerText.replace('Right:', 'Left:');
   rBadge.innerText = tmpText;
@@ -158,19 +133,16 @@ function swapBulbs() {
   lBadge.classList.toggle('connected', rBadge.classList.contains('connected'));
   rBadge.classList.toggle('connected', lConn);
 }
-
 function toggleChannelOrder() {
   invertChannels = !invertChannels;
   document.getElementById('chSwapBtn').innerText = invertChannels ? 'Ch: Yellow / White' : 'Ch: White / Yellow';
   queueSliderUpdate();
 }
-
 function queueSliderUpdate() {
   const warm = parseInt(document.getElementById('colorSlider').value);
   const bright = parseInt(document.getElementById('brightSlider').value);
   document.getElementById('colorVal').innerText = (100 - warm) + '% White / ' + warm + '% Yellow';
   document.getElementById('brightVal').innerText = bright + '%';
-
   if (strobing || pendingTimer) return;
   pendingTimer = setTimeout(async () => {
     pendingTimer = null;
@@ -183,7 +155,6 @@ function queueSliderUpdate() {
     writingNow = false;
   }, 20);
 }
-
 async function setSolid(on) {
   strobing = false;
   updateStrobeBtn();
@@ -199,15 +170,12 @@ async function setSolid(on) {
   const pkt = buildPacket(bright, warm);
   await Promise.all([firePacket(leftChar, pkt), firePacket(rightChar, pkt)]);
 }
-
 function updateStrobeBtn() {
   const btn = document.getElementById('strobeBtn');
   btn.innerText = strobing ? 'STOP STROBE' : 'START ALTERNATING STROBE';
   btn.classList.toggle('active', strobing);
 }
-
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-
 async function toggleStrobe() {
   if (strobing) {
     strobing = false;
@@ -217,30 +185,30 @@ async function toggleStrobe() {
   }
   strobing = true;
   updateStrobeBtn();
-
   while (strobing) {
     const warm = parseInt(document.getElementById('colorSlider').value);
     const bright = Math.max(10, parseInt(document.getElementById('brightSlider').value));
     const pulses = parseInt(document.getElementById('pulsesSlider').value);
     const delay = parseInt(document.getElementById('speedSlider').value);
-
     const onPkt = buildPacket(bright, warm);
     const offPkt = buildPacket(0, warm);
-
     await firePacket(rightChar, offPkt);
-    for (let i = 0; i < pulses && strobing; i++) {
+    let i = 0;
+    while (i < pulses && strobing) {
       await firePacket(leftChar, onPkt);
       await sleep(delay);
       await firePacket(leftChar, offPkt);
       await sleep(delay);
+      i++;
     }
-
     await firePacket(leftChar, offPkt);
-    for (let i = 0; i < pulses && strobing; i++) {
+    let j = 0;
+    while (j < pulses && strobing) {
       await firePacket(rightChar, onPkt);
       await sleep(delay);
       await firePacket(rightChar, offPkt);
       await sleep(delay);
+      j++;
     }
   }
 }
