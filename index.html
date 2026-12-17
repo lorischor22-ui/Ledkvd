@@ -122,8 +122,9 @@ async function connectBulb(side) {
   try {
     document.getElementById('log').innerText = 'Opening Bluetooth picker...';
     const device = await navigator.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: [SERVICE_UUID, 0xff01]
+            filters: [{ namePrefix: 'KLight' }],
+      optionalServices: [SERVICE_UUID]
+
     });
     document.getElementById('log').innerText = 'Connecting to ' + (device.name || 'bulb') + '...';
     const server = await device.gatt.connect();
