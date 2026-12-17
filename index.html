@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>KVD Instant Strobe v6</title>
+<title>KVD Instant Strobe v7</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #fff; margin: 0; padding: 16px; }
   h1 { font-size: 20px; text-align: center; margin: 0 0 12px 0; }
@@ -24,7 +24,7 @@
 </style>
 </head>
 <body>
-<h1>KVD Instant Strobe v6</h1>
+<h1>KVD Instant Strobe v7</h1>
 <div class="card">
   <div class="row">
     <span id="leftBadge" class="badge">Left: Disconnected</span>
@@ -91,9 +91,6 @@ function buildPacket(brightPct, warmPct) {
 }
 function firePacket(char, pkt) {
   if (!char) return Promise.resolve();
-  if (typeof char.writeValueWithoutResponse === 'function') {
-    return char.writeValueWithoutResponse(pkt).catch(() => char.writeValue(pkt).catch(() => {}));
-  }
   return char.writeValue(pkt).catch(() => {});
 }
 async function connectBulb(side) {
@@ -215,3 +212,4 @@ async function toggleStrobe() {
 </script>
 </body>
 </html>
+
